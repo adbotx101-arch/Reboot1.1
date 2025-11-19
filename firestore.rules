@@ -1,0 +1,93 @@
+/**
+ * @fileoverview Firestore Security Rules for RebootLife Application
+ *
+ * Core Philosophy:
+ * This ruleset enforces a strict user-ownership model.  Each user can only
+ * access their own data. The community forum is a global space where all
+ * authenticated users can read and create posts.
+ *
+ * Data Structure:
+ * All user-specific data is nested under /users/{userId}, ensuring clear ownership.
+ *  - /users/{userId} (User profile)
+ *  - /users/{userId}/checkIns/{checkInId} (Daily check-in data)
+ *  - /users/{userId}/milestones/{milestoneId} (Milestones achieved)
+ *  - /users/{userId}/chatMessages/{chatMessageId} (Chat messages with AI Doctor)
+ *  - /posts/{postId} (Community forum posts)
+ *
+ * Key Security Decisions:
+ *  - User listing is disallowed to protect privacy.
+ *  - All write operations are validated against the authenticated user's ID.
+ *  - Community posts can be read by any authenticated user.
+ *  - Authenticated users can create posts, but not update or delete them.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /**
+     * @description Checks if the request is made by an authenticated user.
+     * @return {bool} True if the user is authenticated, false otherwise.
+     */
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    /**
+     * @description Checks if the request is made by the owner of the resource.
+     * @param {string} userId The user ID to compare with the request's authentication UID.
+     * @return {bool} True if the user ID matches the authentication UID, false otherwise.
+     */
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    /**
+     * @description Security rules for the /users/{userId} collection.
+     * @path /users/{userId}
+     */
+    match /users/{userId} {
+      allow get, update, delete: if isOwner(userId);
+      allow create: if isOwner(userId);
+      allow list: if false;
+    }
+
+    /**
+     * @description Security rules for the /users/{userId}/checkIns/{checkInId} collection.
+     * @path /users/{userId}/checkIns/{checkInId}
+     */
+    match /users/{userId}/checkIns/{checkInId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    /**
+     * @description Security rules for the /users/{userId}/milestones/{milestoneId} collection.
+     * @path /users/{userId}/milestones/{milestoneId}
+     */
+    match /users/{userId}/milestones/{milestoneId} {
+       allow read, write: if isOwner(userId);
+    }
+
+    /**
+     * @description Security rules for the /users/{userId}/chatMessages/{chatMessageId} collection.
+     * @path /users/{userId}/chatMessages/{chatMessageId}
+     */
+    match /users/{userId}/chatMessages/{chatMessageId} {
+      allow read, write: if isOwner(userId);
+    }
+    
+    /**
+     * @description Security rules for the /posts/{postId} collection.
+     * @path /posts/{postId}
+     */
+    match /posts/{postId} {
+      // Any authenticated user can read all posts.
+      allow list, get: if isAuthenticated();
+
+      // An authenticated user can create a post if the userId in the post matches their own.
+      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      
+      // Nobody can update or delete posts to maintain integrity.
+      allow update, delete: if false;
+    }
+  }
+}
